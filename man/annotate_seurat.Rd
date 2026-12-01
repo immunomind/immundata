@@ -30,9 +30,10 @@ See functions \code{annotate_clonality_rank} and \code{annotate_clonality_prop} 
 # After annotating receptors:
 idata <- annotate_clonality_prop(idata)
 
-# Transfer the clonality bin to Seurat and plot:
+# Transfer the clonality bin to Seurat.
 sdata <- annotate_seurat(idata, sdata, cols = "clonal_prop_bin")
-Seurat::DimPlot(sdata, reduction = "umap", group.by = "clonal_prop_bin", shuffle = TRUE)
+# If you have Seurat and a UMAP reduction, you can plot the clonality bin.
+# Seurat::DimPlot(sdata, reduction = "umap", group.by = "clonal_prop_bin", shuffle = TRUE)
 
 # Alternative: rank bins
 idata <- annotate_clonality_rank(idata, bins = c(10, 100))
