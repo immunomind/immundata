@@ -58,6 +58,44 @@ test_that("Case 3.2a: read_repertoires handles strict pairing correctly", {
   expect_equal(res[[1]], c("IGH", "IGK"))
 })
 
+test_that("paired imports release temporary tables on success and failure", {
+  dir <- withr::local_tempdir()
+  cached_tables <- function() {
+    duckplyr::read_sql_duckdb("
+      SELECT table_name
+      FROM duckdb_tables()
+      WHERE temporary AND prefix(table_name, 'imd_import_')
+    ") |>
+      collect() |>
+      pull(table_name)
+  }
+  read_pair <- function(output, postprocess = NULL) {
+    read_repertoires(
+      path = test_ig_data(),
+      schema = make_receptor_schema(c("v_call", "j_call", "junction_aa"), c("IGH", "IGK")),
+      barcode_col = "cell_id",
+      locus_col = "locus",
+      umi_col = "duplicate_count",
+      output_folder = file.path(dir, output),
+      preprocess = NULL,
+      postprocess = postprocess,
+      rename_columns = NULL
+    )
+  }
+
+  before <- cached_tables()
+  idata <- read_pair("snapshot")
+  expect_identical(colnames(idata)[1:2], c("imd_receptor_id", "imd_chain_id"))
+  expect_identical(cached_tables(), before)
+
+  fail <- function(data) {
+    expect_gt(length(cached_tables()), length(before))
+    stop("postprocessing failed")
+  }
+  expect_error(read_pair("failed", postprocess = list(fail = fail)), "postprocessing failed")
+  expect_identical(cached_tables(), before)
+})
+
 test_that("Case 3.2b: read_repertoires() handles relaxed pairing and excludes artifacts", {
   output_dir <- create_test_output_dir()
   on.exit(cleanup_output_dir(output_dir))
@@ -206,3 +244,44 @@ test_that("read_repertoires handles tied max UMI counts for paired chains", {
   expect_equal(igh_chains$junction_aa, "CARW") # first one
   expect_equal(igl_chains$junction_aa, "CASL") # first one as well
 })
+
+for (mode in c("strict", "relaxed")) {
+  test_that(paste("read_repertoires()", mode, "pairing preserves receptor identity"), {
+    dir <- withr::local_tempdir()
+    path <- file.path(dir, "paired.tsv")
+    loci <- switch(mode, strict = c("TRA", "TRB"), relaxed = c("IGH", "IGK", "IGL"))
+    chains <- switch(mode, strict = c("TRA", "TRB"), relaxed = c("IGH", "IGK|IGL"))
+    keys <- if (mode == "strict") 600000L else 300000L
+    # Interleave contigs across scan blocks to exercise parallel ID assignment.
+    write_repertoire_ordering_fixture(path, loci, keys = keys, shuffle_rows = TRUE)
+    idata <- read_repertoire_ordering_fixture(
+      path, file.path(dir, "snapshot"), chains, preprocess = NULL,
+      barcode_col = "cell_id", umi_col = "umi_count", repertoire_schema = NULL
+    )
+
+    cells <- idata$annotations |>
+      summarise(
+        rows = n(), loci = n_distinct(locus),
+        ids = n_distinct(imd_receptor_id, na.rm = TRUE),
+        missing_ids = sum(as.integer(is.na(imd_receptor_id))),
+        .by = cell_id
+      ) |>
+      summarise(
+        cells = n(),
+        bad_cells = sum(as.integer(rows != 2L | loci != 2L | ids != 1L | missing_ids != 0L))
+      ) |>
+      collect()
+    mapping <- idata$annotations |>
+      distinct(receptor_key, imd_receptor_id) |>
+      summarise(
+        pairs = n(), keys = n_distinct(receptor_key),
+        ids = n_distinct(imd_receptor_id, na.rm = TRUE)
+      ) |>
+      collect()
+
+    expect_equal(
+      c(as.list(cells), as.list(mapping)),
+      list(cells = 2L * keys, bad_cells = 0, pairs = keys, keys = keys, ids = keys)
+    )
+  })
+}

@@ -118,3 +118,43 @@ test_that("read_repertoires handles tied max UMI counts for a single chain", {
   # Should have selected the chains with highest UMI
   expect_equal(igh_chains$junction_aa, "CARW") # first one
 })
+
+test_that("read_repertoires() single-chain counts match the original receptor keys", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "chains.tsv")
+  write_repertoire_ordering_fixture(path)
+  idata <- read_repertoire_ordering_fixture(
+    path, file.path(dir, "snapshot"), preprocess = NULL,
+    barcode_col = "cell_id",
+    umi_col = "umi_count",
+    repertoire_schema = "patient"
+  )
+  expect_repertoire_ordering_counts(idata, rows = 2000000L, receptors = 1000000L)
+})
+
+test_that("read_repertoires() chain selection preserves the link to receptor IDs", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "contigs.tsv")
+  write_repertoire_ordering_fixture(path)
+  preprocess <- list(deduplicate = function(data, manifest) {
+    weak <- data |> filter(expected_count == 1L) |> mutate(umi_count = 1L)
+    union_all(data, weak) |> distinct()
+  })
+  idata <- read_repertoire_ordering_fixture(
+    path, file.path(dir, "snapshot"), preprocess = preprocess,
+    barcode_col = "cell_id", umi_col = "umi_count", repertoire_schema = NULL
+  )
+
+  observed <- idata$annotations |>
+    summarise(
+      rows = n(), cells = n_distinct(cell_id), receptors = n_distinct(imd_receptor_id),
+      weak_chains = sum(as.integer(umi_count != 10L), na.rm = TRUE),
+      missing_ids = sum(as.integer(is.na(imd_receptor_id)))
+    ) |>
+    collect()
+  expect_equal(
+    as.list(observed),
+    list(rows = 2000000L, cells = 2000000L, receptors = 1000000L,
+         weak_chains = 0, missing_ids = 0)
+  )
+})

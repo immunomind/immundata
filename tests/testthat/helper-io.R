@@ -426,3 +426,35 @@ agg_repertoires_with_integrity <- function(idata, schema, context = NULL) {
 
   idata_agg
 }
+
+read_repertoire_ordering_fixture <- function(path, output_folder, chains = "TRA", ...) {
+  read_repertoires(
+    path = path,
+    output_folder = output_folder,
+    schema = make_receptor_schema(c("v_call", "j_call", "junction_aa"), chains),
+    locus_col = "locus",
+    rename_columns = NULL,
+    postprocess = NULL,
+    ...
+  )
+}
+
+expect_repertoire_ordering_counts <- function(idata, rows, receptors) {
+  samples <- idata$repertoires |>
+    select(imd_repertoire_id, expected_patient = patient) |>
+    duckplyr::as_duckdb_tibble()
+  observed <- idata$annotations |>
+    left_join(samples, by = "imd_repertoire_id") |>
+    summarise(
+      rows = n(),
+      receptors = n_distinct(imd_receptor_id),
+      bad_counts = sum(as.integer(dplyr::coalesce(imd_count != expected_count, TRUE))),
+      bad_samples = sum(as.integer(dplyr::coalesce(patient != expected_patient, TRUE)))
+    ) |>
+    collect()
+
+  expect_equal(
+    as.list(observed),
+    list(rows = rows, receptors = receptors, bad_counts = 0, bad_samples = 0)
+  )
+}

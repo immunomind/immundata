@@ -224,3 +224,39 @@ test_that("top_n without repertoires uses total bulk abundance", {
   expect_null(none$repertoires)
   expect_equal(dplyr::collect(idata), original)
 })
+
+test_that("top_n ranks stored receptors within each repertoire", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "ranked.tsv")
+  write_repertoire_ordering_fixture(path)
+  idata <- read_repertoire_ordering_fixture(
+    path, file.path(dir, "input"), preprocess = NULL, repertoire_schema = NULL
+  )
+  idata <- agg_repertoires(idata, "patient")
+  grouped <- file.path(dir, "grouped")
+  idata <- write_immundata(idata, output_folder = grouped)
+
+  # The fixture has count-three receptors in each sample. IDs break those ties.
+  parquet <- file.path(grouped, imd_files()$annotations)
+  con <- utils::getFromNamespace("get_default_duckdb_connection", "duckplyr")()
+  query <- glue::glue_sql("
+    WITH eligible AS (
+      SELECT DISTINCT patient, imd_receptor_id
+      FROM read_parquet({parquet})
+      WHERE expected_count = 3
+    )
+    SELECT patient, imd_receptor_id, 3 AS imd_count
+    FROM eligible
+    QUALIFY row_number() OVER (PARTITION BY patient ORDER BY imd_receptor_id) <= 2
+    ORDER BY patient, imd_receptor_id
+  ", .con = con)
+  expected <- duckplyr::read_sql_duckdb(query) |>
+    collect()
+  observed <- top_n(idata, n = 2L)$annotations |>
+    distinct(patient, imd_receptor_id, imd_count) |>
+    arrange(patient, imd_receptor_id) |>
+    collect()
+
+  expect_equal(nrow(expected), 8L)
+  expect_equal(observed, expected)
+})
