@@ -47,6 +47,10 @@
 #'   is `NULL`.
 #' @param verbose Whether to print information about the selected processing
 #'   mode and loci. Defaults to `getOption("immundata.verbose", TRUE)`.
+#' @param materialize Function that receives an intermediate duckplyr table and
+#'   returns a duckplyr table. The default, [identity()], keeps queries lazy.
+#' @param chain_ids_staged Whether the single-cell input already contains a
+#'   stable, unique `imd_chain_id` for each row. The default is `FALSE`.
 #'
 #' @details
 #' The receptor features are the columns that define the identity of one chain.
@@ -101,13 +105,16 @@
 #' @concept aggregation
 #' @export
 agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL, locus_col = NULL, umi_col = NULL,
-                          verbose = getOption("immundata.verbose", TRUE)) {
+                          verbose = getOption("immundata.verbose", TRUE),
+                          materialize = identity, chain_ids_staged = FALSE) {
   checkmate::assert_data_frame(dataset)
   checkmate::assert_string(barcode_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(count_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(locus_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(umi_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_flag(verbose)
+  checkmate::assert_function(materialize)
+  checkmate::assert_flag(chain_ids_staged)
 
   if (!is.null(barcode_col) && !is.null(count_col)) {
     cli::cli_abort("Please pass either {.arg barcode_col} (single-cell mode) or {.arg count_col} (bulk mode), not both.")
@@ -267,7 +274,8 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       summarise(.by = all_of(receptor_features)) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
-      )
+      ) |>
+      materialize()
 
     annotation_data <- dataset |>
       left_join(receptor_data, by = receptor_features) |>
@@ -295,14 +303,16 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       summarise(.by = all_of(receptor_features)) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
-      )
+      ) |>
+      materialize()
 
     annotation_data <- dataset |>
       left_join(receptor_data, by = receptor_features) |>
       mutate(
         {{ immundata_chain_count_col }} := !!rlang::sym(count_col),
         {{ immundata_count_col }} := 0
-      )
+      ) |>
+      arrange(!!rlang::sym(immundata_chain_id_col))
   }
 
   #
@@ -316,8 +326,11 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
     dataset <- dataset |>
       mutate(
         {{ immundata_barcode_col }} := !!rlang::sym(barcode_col),
-        {{ immundata_chain_id_col }} := row_number()
+        .before = if (chain_ids_staged) all_of(immundata_chain_id_col)
       )
+    if (!chain_ids_staged) {
+      dataset <- dataset |> mutate({{ immundata_chain_id_col }} := row_number())
+    }
 
     # Raw barcodes are only unique within their source library. Scope all
     # single-cell selection and pairing operations by the source filename when
@@ -326,27 +339,23 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       if (immundata_filename_col %in% colnames(dataset)) immundata_filename_col,
       immundata_barcode_col
     )
+    chain_id <- rlang::sym(immundata_chain_id_col)
+    umi <- rlang::sym(umi_col)
 
     #
     # 3.1) Case #3.1: single chain
     #
     if (length(receptor_chains) <= 1) {
-      # We still need to filter out receptors from barcodes
-      # with more than one receptor
-
+      # Select one chain per cell. Keep the first chain when UMI counts tie.
       filtered_chains <- dataset |>
-        select(all_of(c(
-          immundata_chain_id_col,
-          cell_group_cols,
-          umi_col
-        ))) |>
-        mutate(
+        filter(!is.na(!!umi)) |>
+        summarise(
           .by = all_of(cell_group_cols),
-          temp__reads = max(!!rlang::sym(umi_col), na.rm = TRUE)
-        ) |>
-        filter(!!rlang::sym(umi_col) == temp__reads) |>
-        distinct(!!!rlang::syms(cell_group_cols), .keep_all = TRUE) |>
-        select(all_of(c(cell_group_cols, immundata_chain_id_col)))
+          !!chain_id := dd$arg_min(
+            !!chain_id,
+            dd$create_sort_key(!!umi, "DESC NULLS LAST", !!chain_id, "ASC NULLS LAST")
+          )
+        )
 
       dataset <- dataset |>
         semi_join(filtered_chains, by = immundata_chain_id_col)
@@ -359,121 +368,75 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
 
       annotation_data <- dataset |>
         left_join(receptor_data, by = receptor_features) |>
-        mutate({{ immundata_chain_count_col }} := 1, {{ immundata_count_col }} := 0)
+        mutate({{ immundata_chain_count_col }} := 1, {{ immundata_count_col }} := 0) |>
+        materialize()
     }
 
     #
     # 3.2) Case #3.2: paired chain
     #
     else if (length(receptor_chains) == 2) {
-      paired_receptor_features <- do.call(paste0, expand.grid(c(receptor_features, locus_col), c(".x", ".y")))
-
-      locus_1 <- parsed_chains[1]
-      locus_2 <- parsed_chains[2]
-
-      if (is_relaxed_pairing) {
-        locus_3 <- parsed_chains[3]
-      }
-
-      # Step 1: find the target chains:
-      # - find the most abundant pairs of chains per barcode per locus
-      filtered_chains <- dataset |>
-        select(all_of(c(
-          immundata_chain_id_col,
-          cell_group_cols,
-          umi_col,
-          locus_col
-        ))) |>
-        mutate(
-          .by = all_of(c(cell_group_cols, locus_col)),
-          temp__reads = max(!!rlang::sym(umi_col), na.rm = TRUE)
-        ) |>
-        filter(!!rlang::sym(umi_col) == temp__reads) |>
-        # If there are ties, keep the first one
-        distinct(!!!rlang::syms(c(cell_group_cols, locus_col)), .keep_all = TRUE) |>
-        select(all_of(c(cell_group_cols, locus_col, immundata_chain_id_col)))
-
-      if (!is_relaxed_pairing) {
-        # - find barcodes with both loci
-        valid_barcodes <- filtered_chains |>
-          summarise(
-            .by = all_of(cell_group_cols),
-            n = n()
-          ) |>
-          filter(n == 2)
-      } else {
-        # - find barcodes with one main locus and only one of the alternative loci
-        valid_barcodes <- filtered_chains |>
-          summarise(
-            .by = all_of(cell_group_cols),
-            has_l1 = any(!!rlang::sym(locus_col) == locus_1),
-            has_l2 = any(!!rlang::sym(locus_col) == locus_2),
-            has_l3 = any(!!rlang::sym(locus_col) == locus_3),
-          ) |>
-          filter(.data$has_l1, (.data$has_l2 & !.data$has_l3) | (!.data$has_l2 & .data$has_l3))
-      }
-
-      # - get back to chains to select only those which are paired
-      filtered_chains <- filtered_chains |>
-        semi_join(valid_barcodes,
-          by = cell_group_cols
-        )
-
-      # Looks like back-and-forth, but I'm not sure how to make it better, tbh
-      # Alternative: filter out bad barcodes first, but it would require n_distinct
-      # as a first step, so pretty much the same as currently.
-      # TODO: benchmark this
-
-      # Step 2: create receptors and their identifiers by self-join
-
-      annotated_filtered_chains <- dataset |>
-        select(all_of(c(receptor_features, locus_col, immundata_chain_id_col, cell_group_cols))) |>
-        semi_join(filtered_chains, by = immundata_chain_id_col)
-
-      r1 <- annotated_filtered_chains |>
-        filter(!!rlang::sym(locus_col) == locus_1)
-
-      if (!is_relaxed_pairing) {
-        r2 <- annotated_filtered_chains |>
-          filter(!!rlang::sym(locus_col) == locus_2)
-      } else {
-        r2 <- annotated_filtered_chains |>
-          filter(!!rlang::sym(locus_col) %in% c(locus_2, locus_3))
-      }
-
-      receptor_barcode_mapping <- r1 |>
-        left_join(
-          r2,
-          by = cell_group_cols
-        )
-
-      receptor_chain_mapping <- receptor_barcode_mapping |>
-        summarise(
-          .by = all_of(paired_receptor_features)
-        ) |>
-        mutate(
-          {{ immundata_receptor_id_col }} := row_number()
-        ) |>
-        right_join(receptor_barcode_mapping,
-          by = paired_receptor_features
-        ) |>
-        select(all_of(c(immundata_receptor_id_col, paste0(immundata_chain_id_col, c(".x", ".y")))))
-
-      receptor_chain_mapping <- union_all(
-        receptor_chain_mapping |> select(all_of(immundata_receptor_id_col), {{ immundata_chain_id_col }} := 2),
-        receptor_chain_mapping |> select(all_of(immundata_receptor_id_col), {{ immundata_chain_id_col }} := 3),
+      # Step 1: select both highest-UMI chains in one group per file and barcode.
+      # Keep the first chain when UMI counts tie.
+      receptor_id <- rlang::sym(immundata_receptor_id_col)
+      chain_features <- unique(c(receptor_features, locus_col))
+      pair_columns <- unique(c(chain_features, immundata_chain_id_col))
+      winner_fields <- stats::setNames(rlang::syms(pair_columns), pair_columns)
+      summary_names <- utils::tail(make.unique(c(colnames(dataset), "imd_primary", "imd_partner", "imd_loci")), 3L)
+      primary <- rlang::sym(summary_names[1L])
+      partner <- rlang::sym(summary_names[2L])
+      loci <- rlang::sym(summary_names[3L])
+      locus <- rlang::sym(locus_col)
+      is_primary <- rlang::expr(!!locus == !!parsed_chains[1L])
+      is_first_partner <- rlang::expr(!!locus == !!parsed_chains[2L])
+      sort_key <- rlang::expr(dd$create_sort_key(!!umi, "DESC NULLS LAST", !!chain_id, "ASC NULLS LAST"))
+      pair_fields <- c(
+        stats::setNames(lapply(pair_columns, function(field) {
+          rlang::expr(dd$struct_extract(!!primary, !!field))
+        }), paste0(pair_columns, ".x")),
+        stats::setNames(lapply(pair_columns, function(field) {
+          rlang::expr(dd$struct_extract(!!partner, !!field))
+        }), paste0(pair_columns, ".y"))
       )
-
-      # Step 3: merge back
-
-      annotation_data <- receptor_chain_mapping |>
-        left_join(dataset,
-          by = immundata_chain_id_col
+      chain_x <- rlang::sym(paste0(immundata_chain_id_col, ".x"))
+      chain_y <- rlang::sym(paste0(immundata_chain_id_col, ".y"))
+      # Track the primary locus and the partner alternatives with bits 1, 2, and 4.
+      # Keep the primary with exactly one partner. Exclude cells with both partners.
+      pairs <- dataset |>
+        filter(!is.na(!!umi)) |>
+        summarise(
+          .by = all_of(cell_group_cols),
+          !!primary := dd$arg_min(
+            dd$struct_pack(!!!winner_fields),
+            dplyr::if_else(!!is_primary, !!sort_key, NA)
+          ),
+          !!partner := dd$arg_min(
+            dd$struct_pack(!!!winner_fields),
+            dplyr::if_else(!(!!is_primary), !!sort_key, NA)
+          ),
+          !!loci := dd$bit_or(dplyr::if_else(!!is_primary, 1L, dplyr::if_else(!!is_first_partner, 2L, 4L)))
         ) |>
-        mutate(
-          {{ immundata_chain_count_col }} := 1,
-          {{ immundata_count_col }} := 0
-        )
+        filter(!!loci %in% c(3L, 5L)) |>
+        mutate(!!!pair_fields) |>
+        select(all_of(names(pair_fields))) |>
+        materialize()
+
+      # Step 2: assign receptor IDs to complete pairs.
+      paired_features <- c(paste0(chain_features, ".x"), paste0(chain_features, ".y"))
+      receptor_chain_mapping <- pairs |>
+        summarise(.by = all_of(paired_features)) |>
+        mutate(!!receptor_id := row_number()) |>
+        right_join(pairs, by = paired_features) |>
+        select(all_of(c(immundata_receptor_id_col, as.character(chain_x), as.character(chain_y)))) |>
+        mutate(!!chain_id := dd$unnest(dd$list_value(!!chain_x, !!chain_y))) |>
+        select(all_of(c(immundata_chain_id_col, immundata_receptor_id_col))) |>
+        materialize()
+
+      # Step 3: merge receptor IDs back into the chain rows.
+      annotation_data <- dataset |>
+        inner_join(receptor_chain_mapping, by = immundata_chain_id_col) |>
+        relocate(all_of(c(immundata_receptor_id_col, immundata_chain_id_col))) |>
+        mutate({{ immundata_chain_count_col }} := 1, {{ immundata_count_col }} := 0)
     }
 
     #
