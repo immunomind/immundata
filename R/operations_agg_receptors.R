@@ -47,10 +47,10 @@
 #'   is `NULL`.
 #' @param verbose Whether to print information about the selected processing
 #'   mode and loci. Defaults to `getOption("immundata.verbose", TRUE)`.
-#' @param prematerialize Function that receives an intermediate duckplyr table and
-#'   returns a duckplyr table. The default, [identity()], keeps queries lazy.
-#'   Set to `NULL` to skip checkpoints and sort rows and receptor keys before
-#'   assigning IDs.
+#' @param prematerialize Use `FALSE` (the default) or `NULL` to skip checkpoints
+#'   and sort rows and receptor keys before assigning IDs. To use checkpoints,
+#'   supply a function that materializes an intermediate duckplyr table and
+#'   returns a duckplyr table.
 #' @param chain_ids_staged Whether the single-cell input already contains a
 #'   stable, unique `imd_chain_id` for each row. The default is `FALSE`.
 #'
@@ -75,8 +75,8 @@
 #' When one chain is specified in `schema`, only that locus is retained. If a
 #' cell contains several chains from that locus, the row with the highest value
 #' in `umi_col` is retained. For UMI ties, the first row in the chain order is
-#' retained. With `prematerialize = NULL`, chain column values determine that
-#' order.
+#' retained. With `prematerialize` set to `FALSE` or `NULL`, chain column values
+#' determine that order.
 #'
 #' When two chains are specified, only cells containing both requested loci are
 #' retained. The selected chains are paired by barcode, and both rows receive
@@ -109,7 +109,7 @@
 #' @export
 agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL, locus_col = NULL, umi_col = NULL,
                           verbose = getOption("immundata.verbose", TRUE),
-                          prematerialize = identity, chain_ids_staged = FALSE) {
+                          prematerialize = FALSE, chain_ids_staged = FALSE) {
   checkmate::assert_data_frame(dataset)
   checkmate::assert_string(barcode_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(count_col, min.chars = 1, null.ok = TRUE)
@@ -118,7 +118,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
   checkmate::assert_flag(verbose)
   checkmate::assert_flag(chain_ids_staged)
 
-  stable_ids <- is.null(prematerialize)
+  stable_ids <- is.null(prematerialize) || identical(prematerialize, FALSE)
   if (stable_ids) {
     prematerialize <- identity
   }
