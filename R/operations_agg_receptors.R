@@ -225,6 +225,8 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
     }
   }
 
+  chain_rows <- dataset
+
   # Prefilter locus
   if (is.null(receptor_chains)) {
     if (verbose) {
@@ -432,6 +434,11 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         select(all_of(c(immundata_chain_id_col, immundata_receptor_id_col))) |>
         materialize()
 
+      if (chain_ids_staged) {
+        # The map only contains eligible staged chain IDs.
+        dataset <- chain_rows |>
+          mutate({{ immundata_barcode_col }} := !!rlang::sym(barcode_col))
+      }
       # Step 3: merge receptor IDs back into the chain rows.
       annotation_data <- dataset |>
         inner_join(receptor_chain_mapping, by = immundata_chain_id_col) |>
