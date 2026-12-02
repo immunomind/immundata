@@ -123,7 +123,11 @@ before receptor aggregation. This applies to text inputs and single-cell
 Parquet inputs. Single-cell staging stores chain IDs after preprocessing.
 Bulk and uncounted imports also stage annotated chains after assigning
 receptor IDs.
-The default is \code{TRUE}.}
+Keep the default \code{TRUE} for best import performance. Set to \code{FALSE} to
+skip intermediate files and checkpoint tables. This can increase runtime
+and memory use because DuckDB may repeat work. Chain column values
+determine which chain wins a UMI tie in this mode. DuckDB can still spill
+to disk under its own memory settings.}
 
 \item{prematerialize_folder}{Directory in which to create the temporary
 combined Parquet file. If \code{NULL}, the default, \code{\link[=tempdir]{tempdir()}} is used. The

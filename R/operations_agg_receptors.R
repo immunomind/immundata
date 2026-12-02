@@ -47,8 +47,10 @@
 #'   is `NULL`.
 #' @param verbose Whether to print information about the selected processing
 #'   mode and loci. Defaults to `getOption("immundata.verbose", TRUE)`.
-#' @param materialize Function that receives an intermediate duckplyr table and
+#' @param prematerialize Function that receives an intermediate duckplyr table and
 #'   returns a duckplyr table. The default, [identity()], keeps queries lazy.
+#'   Set to `NULL` to skip checkpoints and sort rows and receptor keys before
+#'   assigning IDs.
 #' @param chain_ids_staged Whether the single-cell input already contains a
 #'   stable, unique `imd_chain_id` for each row. The default is `FALSE`.
 #'
@@ -72,8 +74,9 @@
 #'
 #' When one chain is specified in `schema`, only that locus is retained. If a
 #' cell contains several chains from that locus, the row with the highest value
-#' in `umi_col` is retained. If the highest values are tied, the first row is
-#' retained.
+#' in `umi_col` is retained. For UMI ties, the first row in the chain order is
+#' retained. With `prematerialize = NULL`, chain column values determine that
+#' order.
 #'
 #' When two chains are specified, only cells containing both requested loci are
 #' retained. The selected chains are paired by barcode, and both rows receive
@@ -106,15 +109,20 @@
 #' @export
 agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL, locus_col = NULL, umi_col = NULL,
                           verbose = getOption("immundata.verbose", TRUE),
-                          materialize = identity, chain_ids_staged = FALSE) {
+                          prematerialize = identity, chain_ids_staged = FALSE) {
   checkmate::assert_data_frame(dataset)
   checkmate::assert_string(barcode_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(count_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(locus_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_string(umi_col, min.chars = 1, null.ok = TRUE)
   checkmate::assert_flag(verbose)
-  checkmate::assert_function(materialize)
   checkmate::assert_flag(chain_ids_staged)
+
+  stable_ids <- is.null(prematerialize)
+  if (stable_ids) {
+    prematerialize <- identity
+  }
+  checkmate::assert_function(prematerialize)
 
   if (!is.null(barcode_col) && !is.null(count_col)) {
     cli::cli_abort("Please pass either {.arg barcode_col} (single-cell mode) or {.arg count_col} (bulk mode), not both.")
@@ -257,6 +265,12 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
   dataset <- dataset |>
     filter(!!!complete_receptor_features)
 
+  order_for_ids <- function(data, columns) {
+    if (stable_ids) {
+      data <- arrange(data, !!!rlang::syms(columns))
+    }
+    data
+  }
 
   #
   # 1) Case #1: simple receptor table - no barcodes, no count column
@@ -267,6 +281,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
     }
 
     dataset <- dataset |>
+      order_for_ids(setdiff(colnames(dataset), c(immundata_barcode_col, immundata_chain_id_col))) |>
       mutate(
         {{ immundata_barcode_col }} := row_number(),
         {{ immundata_chain_id_col }} := !!rlang::sym(immundata_barcode_col)
@@ -274,6 +289,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
 
     receptor_data <- dataset |>
       summarise(.by = all_of(receptor_features)) |>
+      order_for_ids(receptor_features) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
       )
@@ -284,7 +300,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         {{ immundata_chain_count_col }} := 1,
         {{ immundata_count_col }} := 0
       ) |>
-      materialize()
+      prematerialize()
   }
 
   #
@@ -296,6 +312,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
     }
 
     dataset <- dataset |>
+      order_for_ids(setdiff(colnames(dataset), c(immundata_barcode_col, immundata_chain_id_col))) |>
       mutate(
         {{ immundata_barcode_col }} := row_number(),
         {{ immundata_chain_id_col }} := !!rlang::sym(immundata_barcode_col)
@@ -303,6 +320,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
 
     receptor_data <- dataset |>
       summarise(.by = all_of(receptor_features)) |>
+      order_for_ids(receptor_features) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
       )
@@ -314,7 +332,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         {{ immundata_count_col }} := 0
       ) |>
       arrange(!!rlang::sym(immundata_chain_id_col)) |>
-      materialize()
+      prematerialize()
   }
 
   #
@@ -331,7 +349,9 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         .before = if (chain_ids_staged) all_of(immundata_chain_id_col)
       )
     if (!chain_ids_staged) {
-      dataset <- dataset |> mutate({{ immundata_chain_id_col }} := row_number())
+      dataset <- dataset |>
+        order_for_ids(setdiff(colnames(dataset), immundata_chain_id_col)) |>
+        mutate({{ immundata_chain_id_col }} := row_number())
     }
 
     # Raw barcodes are only unique within their source library. Scope all
@@ -364,6 +384,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
 
       receptor_data <- dataset |>
         summarise(.by = all_of(receptor_features)) |>
+        order_for_ids(receptor_features) |>
         mutate(
           {{ immundata_receptor_id_col }} := row_number()
         )
@@ -371,7 +392,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       annotation_data <- dataset |>
         left_join(receptor_data, by = receptor_features) |>
         mutate({{ immundata_chain_count_col }} := 1, {{ immundata_count_col }} := 0) |>
-        materialize()
+        prematerialize()
     }
 
     #
@@ -421,18 +442,19 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         filter(!!loci %in% c(3L, 5L)) |>
         mutate(!!!pair_fields) |>
         select(all_of(names(pair_fields))) |>
-        materialize()
+        prematerialize()
 
       # Step 2: assign receptor IDs to complete pairs.
       paired_features <- c(paste0(chain_features, ".x"), paste0(chain_features, ".y"))
       receptor_chain_mapping <- pairs |>
         summarise(.by = all_of(paired_features)) |>
+        order_for_ids(paired_features) |>
         mutate(!!receptor_id := row_number()) |>
         right_join(pairs, by = paired_features) |>
         select(all_of(c(immundata_receptor_id_col, as.character(chain_x), as.character(chain_y)))) |>
         mutate(!!chain_id := dd$unnest(dd$list_value(!!chain_x, !!chain_y))) |>
         select(all_of(c(immundata_chain_id_col, immundata_receptor_id_col))) |>
-        materialize()
+        prematerialize()
 
       if (chain_ids_staged) {
         # The map only contains eligible staged chain IDs.

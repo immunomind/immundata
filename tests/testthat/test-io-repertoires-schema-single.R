@@ -147,12 +147,14 @@ test_that("single-chain text and Parquet imports preserve the link to receptor I
     union_all(data, weak) |> distinct()
   })
 
-  for (path in c(tsv, parquet)) {
-    stage <- file.path(dir, paste0(basename(path), "-stage"))
+  for (mode in c("tsv", "parquet", "uncached")) {
+    path <- if (mode == "parquet") parquet else tsv
+    prematerialize <- mode != "uncached"
+    stage <- file.path(dir, paste0(mode, "-stage"))
     idata <- read_repertoire_ordering_fixture(
-      path, file.path(dir, paste0(basename(path), "-snapshot")), preprocess = preprocess,
+      path, file.path(dir, paste0(mode, "-snapshot")), preprocess = preprocess,
       barcode_col = "cell_id", umi_col = "umi_count", repertoire_schema = NULL,
-      prematerialize_folder = stage
+      prematerialize = prematerialize, prematerialize_folder = stage
     )
 
     observed <- idata$annotations |>
@@ -167,7 +169,9 @@ test_that("single-chain text and Parquet imports preserve the link to receptor I
       list(rows = 2000000L, cells = 2000000L, receptors = 1000000L,
            weak_chains = 0, missing_ids = 0)
     )
-    expect_true(dir.exists(stage))
-    expect_length(list.files(stage, all.files = TRUE, no.. = TRUE), 0L)
+    expect_identical(dir.exists(stage), prematerialize)
+    if (prematerialize) {
+      expect_length(list.files(stage, all.files = TRUE, no.. = TRUE), 0L)
+    }
   }
 })

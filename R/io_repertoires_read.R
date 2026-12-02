@@ -91,7 +91,11 @@
 #'   Parquet inputs. Single-cell staging stores chain IDs after preprocessing.
 #'   Bulk and uncounted imports also stage annotated chains after assigning
 #'   receptor IDs.
-#'   The default is `TRUE`.
+#'   Keep the default `TRUE` for best import performance. Set to `FALSE` to
+#'   skip intermediate files and checkpoint tables. This can increase runtime
+#'   and memory use because DuckDB may repeat work. Chain column values
+#'   determine which chain wins a UMI tie in this mode. DuckDB can still spill
+#'   to disk under its own memory settings.
 #' @param prematerialize_folder Directory in which to create the temporary
 #'   combined Parquet file. If `NULL`, the default, [tempdir()] is used. The
 #'   directory is created when necessary. The temporary file is deleted when
@@ -595,7 +599,7 @@ read_repertoires <- function(path,
   on.exit(drop_cached_tables(cached_tables), add = TRUE)
 
   # In paired imports, the chain map replaces the pair table after it is computed.
-  materialize <- function(data) {
+  prematerialize_fn <- function(data) {
     previous <- cached_tables
     name <- basename(tempfile("imd_import_"))
     cached_tables <<- c(previous, name)
@@ -605,10 +609,12 @@ read_repertoires <- function(path,
     result
   }
 
-  if (prematerialize && !single_cell) {
+  if (!prematerialize) {
+    prematerialize_fn <- NULL
+  } else if (!single_cell) {
     annotations_path <- tempfile("immundata-import-annotations-", fileext = ".parquet")
     on.exit(unlink(annotations_path), add = TRUE)
-    materialize <- function(data) {
+    prematerialize_fn <- function(data) {
       compute_parquet(data, annotations_path, options = list(compression = "zstd", compression_level = 1L))
     }
   }
@@ -626,7 +632,7 @@ read_repertoires <- function(path,
       locus_col = locus_col,
       umi_col = umi_col,
       verbose = verbose,
-      materialize = materialize,
+      prematerialize = prematerialize_fn,
       chain_ids_staged = chain_ids_staged
     )
   } else {
@@ -638,7 +644,7 @@ read_repertoires <- function(path,
       locus_col = locus_col,
       umi_col = umi_col,
       verbose = verbose,
-      materialize = materialize,
+      prematerialize = prematerialize_fn,
       chain_ids_staged = chain_ids_staged
     ))
   }

@@ -12,7 +12,7 @@ agg_receptors(
   locus_col = NULL,
   umi_col = NULL,
   verbose = getOption("immundata.verbose", TRUE),
-  materialize = identity,
+  prematerialize = identity,
   chain_ids_staged = FALSE
 )
 }
@@ -58,8 +58,10 @@ is \code{NULL}.}
 \item{verbose}{Whether to print information about the selected processing
 mode and loci. Defaults to \code{getOption("immundata.verbose", TRUE)}.}
 
-\item{materialize}{Function that receives an intermediate duckplyr table and
-returns a duckplyr table. The default, \code{\link[=identity]{identity()}}, keeps queries lazy.}
+\item{prematerialize}{Function that receives an intermediate duckplyr table and
+returns a duckplyr table. The default, \code{\link[=identity]{identity()}}, keeps queries lazy.
+Set to \code{NULL} to skip checkpoints and sort rows and receptor keys before
+assigning IDs.}
 
 \item{chain_ids_staged}{Whether the single-cell input already contains a
 stable, unique \code{imd_chain_id} for each row. The default is \code{FALSE}.}
@@ -113,8 +115,9 @@ retained cell-chain observation.
 
 When one chain is specified in \code{schema}, only that locus is retained. If a
 cell contains several chains from that locus, the row with the highest value
-in \code{umi_col} is retained. If the highest values are tied, the first row is
-retained.
+in \code{umi_col} is retained. For UMI ties, the first row in the chain order is
+retained. With \code{prematerialize = NULL}, chain column values determine that
+order.
 
 When two chains are specified, only cells containing both requested loci are
 retained. The selected chains are paired by barcode, and both rows receive
