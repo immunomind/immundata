@@ -2,7 +2,7 @@
 
 # Annotate a Seurat object from ImmunData (by barcode)
 
-[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/operations_external_annotate_seurat.R#L38)
+[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/operations_external_annotate_seurat.R#L39)
 
 ## Description
 
@@ -65,9 +65,10 @@ library("immundata")
 # After annotating receptors:
 idata <- annotate_clonality_prop(idata)
 
-# Transfer the clonality bin to Seurat and plot:
+# Transfer the clonality bin to Seurat.
 sdata <- annotate_seurat(idata, sdata, cols = "clonal_prop_bin")
-Seurat::DimPlot(sdata, reduction = "umap", group.by = "clonal_prop_bin", shuffle = TRUE)
+# If you have Seurat and a UMAP reduction, you can plot the clonality bin.
+# Seurat::DimPlot(sdata, reduction = "umap", group.by = "clonal_prop_bin", shuffle = TRUE)
 
 # Alternative: rank bins
 idata <- annotate_clonality_rank(idata, bins = c(10, 100))

@@ -2,7 +2,7 @@
 
 # Read immune repertoire files into ImmunData
 
-[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/io_repertoires_read.R#L271)
+[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/io_repertoires_read.R#L278)
 
 ## Description
 
@@ -215,10 +215,15 @@ id="verbose">verbose</code></td>
 <td
 style="white-space: nowrap; font-family: monospace; vertical-align: top"><code
 id="prematerialize">prematerialize</code></td>
-<td>Whether CSV, TSV, and compressed text inputs should be combined into
-a temporary Parquet file before receptor processing. This avoids
-repeatedly scanning text input during downstream lazy queries. Existing
-Parquet input is used directly. The default is <code>TRUE</code>.</td>
+<td>Whether to stage input in a temporary Parquet file before receptor
+aggregation. This applies to text inputs and single-cell Parquet inputs.
+Single-cell staging stores chain IDs after preprocessing. Bulk and
+uncounted imports also stage annotated chains after assigning receptor
+IDs. Keep the default <code>TRUE</code> for best import performance. Set
+to <code>FALSE</code> to skip intermediate files and checkpoint tables.
+This can increase runtime and memory use because DuckDB may repeat work.
+Chain column values determine which chain wins a UMI tie in this mode.
+DuckDB can still spill to disk under its own memory settings.</td>
 </tr>
 <tr>
 <td
@@ -281,7 +286,7 @@ Unless you override the relevant arguments,
 <code>read_repertoires()</code>:
 
 <ul>
-<li> temporarily combines text input into Parquet before processing;
+<li> stages text and single-cell Parquet inputs before receptor aggregation;
 
 </li>
 <li> standardizes common 10x column names;
@@ -315,14 +320,15 @@ The function:
 <li> finds and reads the input files as one duckplyr table;
 
 </li>
-<li> temporarily combines non-Parquet input into one Parquet file when
+<li> stages bulk and uncounted text input in Parquet when
 <code>prematerialize = TRUE</code>;
 
 </li>
-<li> renames columns;
+<li> renames columns and applies preprocessing;
 
 </li>
-<li> applies preprocessing;
+<li> stages single-cell input with chain IDs in Parquet when
+<code>prematerialize = TRUE</code>;
 
 </li>
 <li> defines receptors using <code>schema</code>;

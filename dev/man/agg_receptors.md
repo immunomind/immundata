@@ -2,7 +2,7 @@
 
 # Group AIRR sequence rows into receptors
 
-[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/operations_agg_receptors.R#L103)
+[**Source code**](https://github.com/immunomind/immundata/tree/dev/R/operations_agg_receptors.R#L110)
 
 ## Description
 
@@ -30,7 +30,9 @@ analysis workflows should provide the same arguments to
   count_col = NULL,
   locus_col = NULL,
   umi_col = NULL,
-  verbose = getOption("immundata.verbose", TRUE)
+  verbose = getOption("immundata.verbose", TRUE),
+  prematerialize = FALSE,
+  chain_ids_staged = FALSE
 )
 </code></pre>
 
@@ -114,6 +116,23 @@ id="verbose">verbose</code></td>
 loci. Defaults to
 <code>getOption("immundata.verbose", TRUE)</code>.</td>
 </tr>
+<tr>
+<td
+style="white-space: nowrap; font-family: monospace; vertical-align: top"><code
+id="prematerialize">prematerialize</code></td>
+<td>Use <code>FALSE</code> (the default) or <code>NULL</code> to skip
+checkpoints and sort rows and receptor keys before assigning IDs. To use
+checkpoints, supply a function that materializes an intermediate
+duckplyr table and returns a duckplyr table.</td>
+</tr>
+<tr>
+<td
+style="white-space: nowrap; font-family: monospace; vertical-align: top"><code
+id="chain_ids_staged">chain_ids_staged</code></td>
+<td>Whether the single-cell input already contains a stable, unique
+<code>imd_chain_id</code> for each row. The default is
+<code>FALSE</code>.</td>
+</tr>
 </tbody>
 </table>
 
@@ -146,8 +165,10 @@ retained cell-chain observation.
 
 When one chain is specified in <code>schema</code>, only that locus is
 retained. If a cell contains several chains from that locus, the row
-with the highest value in <code>umi_col</code> is retained. If the
-highest values are tied, the first row is retained.
+with the highest value in <code>umi_col</code> is retained. For UMI
+ties, the first row in the chain order is retained. With
+<code>prematerialize</code> set to <code>FALSE</code> or
+<code>NULL</code>, chain column values determine that order.
 
 When two chains are specified, only cells containing both requested loci
 are retained. The selected chains are paired by barcode, and both rows
