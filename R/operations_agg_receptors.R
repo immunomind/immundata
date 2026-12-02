@@ -276,15 +276,15 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       summarise(.by = all_of(receptor_features)) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
-      ) |>
-      materialize()
+      )
 
     annotation_data <- dataset |>
       left_join(receptor_data, by = receptor_features) |>
       mutate(
         {{ immundata_chain_count_col }} := 1,
         {{ immundata_count_col }} := 0
-      )
+      ) |>
+      materialize()
   }
 
   #
@@ -305,8 +305,7 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
       summarise(.by = all_of(receptor_features)) |>
       mutate(
         {{ immundata_receptor_id_col }} := row_number()
-      ) |>
-      materialize()
+      )
 
     annotation_data <- dataset |>
       left_join(receptor_data, by = receptor_features) |>
@@ -314,7 +313,8 @@ agg_receptors <- function(dataset, schema, barcode_col = NULL, count_col = NULL,
         {{ immundata_chain_count_col }} := !!rlang::sym(count_col),
         {{ immundata_count_col }} := 0
       ) |>
-      arrange(!!rlang::sym(immundata_chain_id_col))
+      arrange(!!rlang::sym(immundata_chain_id_col)) |>
+      materialize()
   }
 
   #

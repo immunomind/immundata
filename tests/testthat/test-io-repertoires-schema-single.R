@@ -132,29 +132,42 @@ test_that("read_repertoires() single-chain counts match the original receptor ke
   expect_repertoire_ordering_counts(idata, rows = 2000000L, receptors = 1000000L)
 })
 
-test_that("read_repertoires() chain selection preserves the link to receptor IDs", {
+test_that("single-chain text and Parquet imports preserve the link to receptor IDs", {
   dir <- withr::local_tempdir()
-  path <- file.path(dir, "contigs.tsv")
-  write_repertoire_ordering_fixture(path)
+  tsv <- file.path(dir, "contigs.tsv")
+  parquet <- file.path(dir, "contigs.parquet")
+  write_repertoire_ordering_fixture(tsv)
+  suppressMessages(
+    duckplyr::read_csv_duckdb(tsv, options = list(delim = "\t"), prudence = "stingy") |>
+      duckplyr::compute_parquet(parquet)
+  )
+
   preprocess <- list(deduplicate = function(data, manifest) {
     weak <- data |> filter(expected_count == 1L) |> mutate(umi_count = 1L)
     union_all(data, weak) |> distinct()
   })
-  idata <- read_repertoire_ordering_fixture(
-    path, file.path(dir, "snapshot"), preprocess = preprocess,
-    barcode_col = "cell_id", umi_col = "umi_count", repertoire_schema = NULL
-  )
 
-  observed <- idata$annotations |>
-    summarise(
-      rows = n(), cells = n_distinct(cell_id), receptors = n_distinct(imd_receptor_id),
-      weak_chains = sum(as.integer(umi_count != 10L), na.rm = TRUE),
-      missing_ids = sum(as.integer(is.na(imd_receptor_id)))
-    ) |>
-    collect()
-  expect_equal(
-    as.list(observed),
-    list(rows = 2000000L, cells = 2000000L, receptors = 1000000L,
-         weak_chains = 0, missing_ids = 0)
-  )
+  for (path in c(tsv, parquet)) {
+    stage <- file.path(dir, paste0(basename(path), "-stage"))
+    idata <- read_repertoire_ordering_fixture(
+      path, file.path(dir, paste0(basename(path), "-snapshot")), preprocess = preprocess,
+      barcode_col = "cell_id", umi_col = "umi_count", repertoire_schema = NULL,
+      prematerialize_folder = stage
+    )
+
+    observed <- idata$annotations |>
+      summarise(
+        rows = n(), cells = n_distinct(cell_id), receptors = n_distinct(imd_receptor_id),
+        weak_chains = sum(as.integer(umi_count != 10L), na.rm = TRUE),
+        missing_ids = sum(as.integer(is.na(imd_receptor_id)))
+      ) |>
+      collect()
+    expect_equal(
+      as.list(observed),
+      list(rows = 2000000L, cells = 2000000L, receptors = 1000000L,
+           weak_chains = 0, missing_ids = 0)
+    )
+    expect_true(dir.exists(stage))
+    expect_length(list.files(stage, all.files = TRUE, no.. = TRUE), 0L)
+  }
 })

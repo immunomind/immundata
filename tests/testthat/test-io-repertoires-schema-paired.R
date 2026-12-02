@@ -89,7 +89,7 @@ test_that("paired imports release temporary tables on success and failure", {
   expect_identical(cached_tables(), before)
 
   fail <- function(data) {
-    expect_gt(length(cached_tables()), length(before))
+    expect_length(setdiff(cached_tables(), before), 1L)
     stop("postprocessing failed")
   }
   expect_error(read_pair("failed", postprocess = list(fail = fail)), "postprocessing failed")

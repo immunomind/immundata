@@ -11,7 +11,9 @@ agg_receptors(
   count_col = NULL,
   locus_col = NULL,
   umi_col = NULL,
-  verbose = getOption("immundata.verbose", TRUE)
+  verbose = getOption("immundata.verbose", TRUE),
+  materialize = identity,
+  chain_ids_staged = FALSE
 )
 }
 \arguments{
@@ -55,6 +57,12 @@ is \code{NULL}.}
 
 \item{verbose}{Whether to print information about the selected processing
 mode and loci. Defaults to \code{getOption("immundata.verbose", TRUE)}.}
+
+\item{materialize}{Function that receives an intermediate duckplyr table and
+returns a duckplyr table. The default, \code{\link[=identity]{identity()}}, keeps queries lazy.}
+
+\item{chain_ids_staged}{Whether the single-cell input already contains a
+stable, unique \code{imd_chain_id} for each row. The default is \code{FALSE}.}
 }
 \value{
 A duckplyr table containing the retained input rows and these

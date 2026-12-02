@@ -89,6 +89,8 @@
 #' @param prematerialize Whether to stage input in a temporary Parquet file
 #'   before receptor aggregation. This applies to text inputs and single-cell
 #'   Parquet inputs. Single-cell staging stores chain IDs after preprocessing.
+#'   Bulk and uncounted imports also stage annotated chains after assigning
+#'   receptor IDs.
 #'   The default is `TRUE`.
 #' @param prematerialize_folder Directory in which to create the temporary
 #'   combined Parquet file. If `NULL`, the default, [tempdir()] is used. The
@@ -601,6 +603,14 @@ read_repertoires <- function(path,
     drop_cached_tables(previous)
     cached_tables <<- name
     result
+  }
+
+  if (prematerialize && !single_cell) {
+    annotations_path <- tempfile("immundata-import-annotations-", fileext = ".parquet")
+    on.exit(unlink(annotations_path), add = TRUE)
+    materialize <- function(data) {
+      compute_parquet(data, annotations_path, options = list(compression = "zstd", compression_level = 1L))
+    }
   }
 
   if (verbose) {

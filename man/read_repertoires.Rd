@@ -118,10 +118,12 @@ available, or the input filename otherwise.
 \item{verbose}{Whether to print progress and summary messages. Defaults to
 \code{getOption("immundata.verbose", TRUE)}.}
 
-\item{prematerialize}{Whether CSV, TSV, and compressed text inputs should be
-combined into a temporary Parquet file before receptor processing. This
-avoids repeatedly scanning text input during downstream lazy queries.
-Existing Parquet input is used directly. The default is \code{TRUE}.}
+\item{prematerialize}{Whether to stage input in a temporary Parquet file
+before receptor aggregation. This applies to text inputs and single-cell
+Parquet inputs. Single-cell staging stores chain IDs after preprocessing.
+Bulk and uncounted imports also stage annotated chains after assigning
+receptor IDs.
+The default is \code{TRUE}.}
 
 \item{prematerialize_folder}{Directory in which to create the temporary
 combined Parquet file. If \code{NULL}, the default, \code{\link[=tempdir]{tempdir()}} is used. The
@@ -174,7 +176,7 @@ when a cell contains several chains from the same locus.
 
 Unless you override the relevant arguments, \code{read_repertoires()}:
 \itemize{
-\item temporarily combines text input into Parquet before processing;
+\item stages text and single-cell Parquet inputs before receptor aggregation;
 \item standardizes common 10x column names;
 \item removes selected technical columns;
 \item keeps productive sequences when productivity information is present;
@@ -193,10 +195,11 @@ Set \code{rename_columns}, \code{preprocess}, \code{postprocess}, or \code{reper
 The function:
 \enumerate{
 \item finds and reads the input files as one duckplyr table;
-\item temporarily combines non-Parquet input into one Parquet file when
+\item stages bulk and uncounted text input in Parquet when
 \code{prematerialize = TRUE};
-\item renames columns;
-\item applies preprocessing;
+\item renames columns and applies preprocessing;
+\item stages single-cell input with chain IDs in Parquet when
+\code{prematerialize = TRUE};
 \item defines receptors using \code{schema};
 \item adds manifest information;
 \item applies postprocessing;
