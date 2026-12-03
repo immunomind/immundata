@@ -474,16 +474,11 @@ read_repertoires <- function(path,
     )
 
     if (number_chains) {
-      # Use a streaming window without the sort added by duckplyr's mutate().
       chain_id <- imd_schema("chain")
-      # Keep the source view alive until the Parquet write finishes.
-      source <- dataset |>
+      # Store the IDs in Parquet so downstream joins reuse the same assignment.
+      dataset <- dataset |>
         select(-any_of(chain_id)) |>
-        duckplyr::as_tbl()
-      dataset <- duckplyr::read_sql_duckdb(sprintf(
-        'SELECT *, CAST(row_number() OVER () AS INTEGER) AS "%s" FROM "%s"',
-        chain_id, dbplyr::remote_name(source)
-      ), prudence = "stingy")
+        mutate(!!chain_id := row_number())
     }
 
     if (verbose) {
