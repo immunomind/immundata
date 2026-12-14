@@ -2,7 +2,7 @@
 
 ---
 
-## immundata 0.3.0 (TBD)
+## immundata 0.3.0 (December 2026)
 
 This release focuses on bug fixes and immune repertoire reading optimisations.
 
