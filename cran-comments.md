@@ -1,2 +1,3 @@
-## R CMD check results
+## Submission #1 (TBD)
 
+First submission.
