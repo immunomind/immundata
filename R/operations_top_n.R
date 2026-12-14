@@ -91,13 +91,23 @@ top_n <- function(idata, n = 1L, order_by = "imd_count", with_ties = FALSE) {
     }
   }
   score <- rlang::sym(order_by)
+  # Capture the sort order before ranking within each repertoire.
   ranked <- ranked |>
-    dplyr::arrange(dplyr::desc(!!score), !!!rlang::syms(keys)) |>
-    dplyr::mutate(.rank = dplyr::row_number(), .by = dplyr::all_of(groups))
+    dplyr::arrange(!!!rlang::syms(groups), dplyr::desc(!!score), imd_receptor_id) |>
+    dplyr::mutate(.rank = dplyr::row_number())
+  if (length(groups)) {
+    ranked <- ranked |>
+      dplyr::mutate(
+        .rank = .rank - min(.rank, na.rm = TRUE) + 1L,
+        .by = dplyr::all_of(groups)
+      )
+  }
   if (with_ties) {
     ranked <- ranked |>
-      dplyr::mutate(.rank = min(.rank, na.rm = TRUE),
-                    .by = dplyr::all_of(c(groups, order_by)))
+      dplyr::mutate(
+        .rank = min(.rank, na.rm = TRUE),
+        .by = dplyr::all_of(c(groups, order_by))
+      )
   }
   marker <- ".imd_top_selected"
   while (marker %in% names(ann)) marker <- paste0(marker, "_")
@@ -106,7 +116,8 @@ top_n <- function(idata, n = 1L, order_by = "imd_count", with_ties = FALSE) {
     dplyr::select(dplyr::all_of(keys)) |>
     dplyr::mutate(!!marker := TRUE)
   marked <- annotate_immundata(idata, selected,
-                               by = stats::setNames(keys, keys), remove_limit = TRUE)
+    by = stats::setNames(keys, keys), remove_limit = TRUE
+  )
   filtered <- filter_immundata(marked, !!rlang::sym(marker))
   clone_with_annotations(filtered, filtered$annotations |> dplyr::select(-dplyr::all_of(marker)))
 }

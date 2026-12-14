@@ -28,3 +28,14 @@ test_that("Case 1: read_repertoires() handles table case correctly", {
   expect_true(file.exists(file.path(outdir, imd_files()$metadata)))
   expect_true(file.exists(file.path(outdir, imd_files()$annotations)))
 })
+
+test_that("read_repertoires() uncounted counts match the original receptor keys", {
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "chains.tsv")
+  write_repertoire_ordering_fixture(path)
+  idata <- read_repertoire_ordering_fixture(
+    path, file.path(dir, "snapshot"), preprocess = NULL,
+    repertoire_schema = "patient"
+  )
+  expect_repertoire_ordering_counts(idata, rows = 2000000L, receptors = 1000000L)
+})

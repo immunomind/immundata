@@ -1,26 +1,10 @@
-warn_if_pkg_missing <- function(pkg, test_context) {
-  if (!requireNamespace(pkg, quietly = TRUE)) {
-    warning(
-      sprintf(
-        "Package '%s' is not installed; %s checks were not executed.",
-        pkg,
-        test_context
-      ),
-      call. = FALSE
-    )
-    return(TRUE)
-  }
-
-  FALSE
-}
-
 make_external_idata <- function() {
   idata <- get_test_idata_tsv_no_manifest()
   barcode_col <- imd_schema("barcode")
 
   barcode_tbl <- idata$annotations |>
     dplyr::select(barcode = !!rlang::sym(barcode_col)) |>
-    dplyr::distinct(.data$barcode, .keep_all = TRUE) |>
+    dplyr::distinct(barcode, .keep_all = TRUE) |>
     dplyr::collect() |>
     dplyr::slice_head(n = 2)
 
@@ -63,17 +47,14 @@ make_mock_adata <- function(obs_names) {
 }
 
 testthat::test_that("annotate_seurat transfers selected columns by barcode", {
-  if (warn_if_pkg_missing("Seurat", "annotate_seurat")) {
-    testthat::succeed()
-    return(invisible(NULL))
-  }
+  testthat::skip_if_not_installed("SeuratObject")
 
   idata <- get_test_idata_tsv_no_manifest()
   barcode_col <- imd_schema("barcode")
 
   ann <- idata$annotations |>
     dplyr::select(barcode = !!rlang::sym(barcode_col), cdr3_aa) |>
-    dplyr::distinct(.data$barcode, .keep_all = TRUE) |>
+    dplyr::distinct(barcode, .keep_all = TRUE) |>
     dplyr::collect()
 
   cells <- c(ann$barcode[1:3], "barcode_not_found")
@@ -82,7 +63,7 @@ testthat::test_that("annotate_seurat transfers selected columns by barcode", {
     nrow = 2,
     dimnames = list(c("geneA", "geneB"), cells)
   )
-  sdata <- suppressWarnings(Seurat::CreateSeuratObject(counts = counts))
+  sdata <- suppressWarnings(SeuratObject::CreateSeuratObject(counts = counts))
 
   out <- annotate_seurat(idata, sdata, cols = "cdr3_aa")
 
@@ -93,10 +74,7 @@ testthat::test_that("annotate_seurat transfers selected columns by barcode", {
 })
 
 testthat::test_that("annotate_seurat keeps first record per duplicated barcode", {
-  if (warn_if_pkg_missing("Seurat", "annotate_seurat")) {
-    testthat::succeed()
-    return(invisible(NULL))
-  }
+  testthat::skip_if_not_installed("SeuratObject")
 
   ext <- make_external_idata()
 
@@ -108,7 +86,7 @@ testthat::test_that("annotate_seurat keeps first record per duplicated barcode",
       c(ext$first_barcode, "barcode_not_found_1", "barcode_not_found_2")
     )
   )
-  sdata <- suppressWarnings(Seurat::CreateSeuratObject(counts = counts))
+  sdata <- suppressWarnings(SeuratObject::CreateSeuratObject(counts = counts))
 
   out <- annotate_seurat(ext$idata, sdata, cols = "external_score")
 
@@ -119,10 +97,7 @@ testthat::test_that("annotate_seurat keeps first record per duplicated barcode",
 })
 
 testthat::test_that("annotate_seurat errors for missing annotation columns", {
-  if (warn_if_pkg_missing("Seurat", "annotate_seurat")) {
-    testthat::succeed()
-    return(invisible(NULL))
-  }
+  testthat::skip_if_not_installed("SeuratObject")
 
   idata <- get_test_idata_tsv_no_manifest()
 
@@ -131,7 +106,7 @@ testthat::test_that("annotate_seurat errors for missing annotation columns", {
     nrow = 2,
     dimnames = list(c("geneA", "geneB"), c("barcode_1", "barcode_2", "barcode_3"))
   )
-  sdata <- suppressWarnings(Seurat::CreateSeuratObject(counts = counts))
+  sdata <- suppressWarnings(SeuratObject::CreateSeuratObject(counts = counts))
 
   testthat::expect_error(
     annotate_seurat(idata, sdata, cols = "column_does_not_exist"),

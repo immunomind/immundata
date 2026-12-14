@@ -18,7 +18,21 @@ withr::local_options(
   .local_envir = testthat::teardown_env()
 )
 
-# Avoid nested parallelism: testthat already runs test files in parallel.
-duckplyr_db_exec <- utils::getFromNamespace("db_exec", "duckplyr")
-duckplyr_db_exec("SET threads TO 1")
-rm(duckplyr_db_exec)
+# Default to one DuckDB thread per testthat worker.
+local({
+  threads <- Sys.getenv("IMD_TEST_DUCKDB_THREADS", unset = "1")
+  if (!grepl("^[1-9][0-9]*$", threads)) {
+    stop("IMD_TEST_DUCKDB_THREADS must be a positive integer.", call. = FALSE)
+  }
+
+  settings <- duckplyr::read_sql_duckdb("SELECT current_setting('threads') AS threads") |>
+    dplyr::collect()
+  previous_threads <- settings$threads[[1L]]
+  con <- utils::getFromNamespace("get_default_duckdb_connection", "duckplyr")()
+  restore_threads <- glue::glue_sql("SET threads TO {previous_threads}", .con = con)
+  withr::defer(
+    duckplyr::db_exec(restore_threads),
+    envir = testthat::teardown_env()
+  )
+  duckplyr::db_exec(glue::glue_sql("SET threads TO {threads}", .con = con))
+})

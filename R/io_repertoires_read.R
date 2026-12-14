@@ -86,10 +86,16 @@
 #'   * `NULL` to leave repertoires undefined.
 #' @param verbose Whether to print progress and summary messages. Defaults to
 #'   `getOption("immundata.verbose", TRUE)`.
-#' @param prematerialize Whether CSV, TSV, and compressed text inputs should be
-#'   combined into a temporary Parquet file before receptor processing. This
-#'   avoids repeatedly scanning text input during downstream lazy queries.
-#'   Existing Parquet input is used directly. The default is `TRUE`.
+#' @param prematerialize Whether to stage input in a temporary Parquet file
+#'   before receptor aggregation. This applies to text inputs and single-cell
+#'   Parquet inputs. Single-cell staging stores chain IDs after preprocessing.
+#'   Bulk and uncounted imports also stage annotated chains after assigning
+#'   receptor IDs.
+#'   Keep the default `TRUE` for best import performance. Set to `FALSE` to
+#'   skip intermediate files and checkpoint tables. This can increase runtime
+#'   and memory use because DuckDB may repeat work. Chain column values
+#'   determine which chain wins a UMI tie in this mode. DuckDB can still spill
+#'   to disk under its own memory settings.
 #' @param prematerialize_folder Directory in which to create the temporary
 #'   combined Parquet file. If `NULL`, the default, [tempdir()] is used. The
 #'   directory is created when necessary. The temporary file is deleted when
@@ -121,7 +127,7 @@
 #'
 #' Unless you override the relevant arguments, `read_repertoires()`:
 #'
-#' * temporarily combines text input into Parquet before processing;
+#' * stages text and single-cell Parquet inputs before receptor aggregation;
 #' * standardizes common 10x column names;
 #' * removes selected technical columns;
 #' * keeps productive sequences when productivity information is present;
@@ -137,10 +143,11 @@
 #' The function:
 #'
 #' 1. finds and reads the input files as one duckplyr table;
-#' 2. temporarily combines non-Parquet input into one Parquet file when
+#' 2. stages bulk and uncounted text input in Parquet when
 #'    `prematerialize = TRUE`;
-#' 3. renames columns;
-#' 4. applies preprocessing;
+#' 3. renames columns and applies preprocessing;
+#' 4. stages single-cell input with chain IDs in Parquet when
+#'    `prematerialize = TRUE`;
 #' 5. defines receptors using `schema`;
 #' 6. adds manifest information;
 #' 7. applies postprocessing;
@@ -288,11 +295,14 @@ read_repertoires <- function(path,
   start_time <- Sys.time()
   prematerialized_path <- NULL
   prematerialization_applied <- FALSE
-  on.exit({
-    if (!is.null(prematerialized_path) && file.exists(prematerialized_path)) {
-      unlink(prematerialized_path)
-    }
-  }, add = TRUE)
+  on.exit(
+    {
+      if (!is.null(prematerialized_path) && file.exists(prematerialized_path)) {
+        unlink(prematerialized_path)
+      }
+    },
+    add = TRUE
+  )
 
   checkmate::assert_character(path)
 
@@ -438,7 +448,10 @@ read_repertoires <- function(path,
   raw_dataset <- raw_dataset |>
     rename(!!immundata_filename_col := any_of("filename"))
 
-  if (isTRUE(prematerialize) && input_file_type != "parquet") {
+  stage_text <- prematerialize && input_file_type != "parquet"
+  single_cell <- !is.null(barcode_col) && is.null(count_col)
+
+  stage_as_parquet <- function(dataset, number_chains = FALSE) {
     if (is.null(prematerialize_folder)) {
       prematerialize_folder <- tempdir()
     }
@@ -454,31 +467,45 @@ read_repertoires <- function(path,
       )
     }
 
-    prematerialized_path <- tempfile(
+    prematerialized_path <<- tempfile(
       pattern = "immundata-prematerialized-",
       tmpdir = prematerialize_folder,
       fileext = ".parquet"
     )
 
+    if (number_chains) {
+      chain_id <- imd_schema("chain")
+      # Store the IDs in Parquet so downstream joins reuse the same assignment.
+      dataset <- dataset |>
+        select(-any_of(chain_id)) |>
+        mutate(!!chain_id := row_number())
+    }
+
     if (verbose) {
       cli::cli_h3("Prematerializing repertoire data")
       cli::cli_alert_info(
-        "Combining text input into temporary Parquet at [{prematerialized_path}]"
+        "Writing temporary Parquet at [{prematerialized_path}]"
       )
-      compute_parquet(raw_dataset, prematerialized_path)
+      compute_parquet(dataset, prematerialized_path)
     } else {
-      suppressMessages(compute_parquet(raw_dataset, prematerialized_path))
+      suppressMessages(compute_parquet(dataset, prematerialized_path))
     }
 
-    raw_dataset <- suppressMessages(read_parquet_duckdb(
+    dataset <- suppressMessages(read_parquet_duckdb(
       prematerialized_path,
       prudence = "stingy"
     ))
-    prematerialization_applied <- TRUE
+    prematerialization_applied <<- TRUE
 
     if (verbose) {
       cli::cli_alert_success("Prematerialization is finished")
     }
+
+    dataset
+  }
+
+  if (stage_text && !single_cell) {
+    raw_dataset <- stage_as_parquet(raw_dataset)
   }
 
   # Rename columns
@@ -548,10 +575,45 @@ read_repertoires <- function(path,
     }
   }
 
+  chain_ids_staged <- prematerialize && single_cell
+  if (chain_ids_staged) {
+    # Preprocessing can create rows. Assign IDs afterwards and store them for the joins.
+    raw_dataset <- stage_as_parquet(raw_dataset, number_chains = TRUE)
+  }
 
   #
   # Aggregate the data
   #
+  # Temporary tables belong to the DuckDB connection. Drop those owned by this import.
+  cached_tables <- character()
+  drop_cached_tables <- function(names) {
+    for (name in names) {
+      duckplyr::db_exec(sprintf('DROP TABLE IF EXISTS temp.main."%s"', name))
+    }
+  }
+  on.exit(drop_cached_tables(cached_tables), add = TRUE)
+
+  # In paired imports, the chain map replaces the pair table after it is computed.
+  prematerialize_fn <- function(data) {
+    previous <- cached_tables
+    name <- basename(tempfile("imd_import_"))
+    cached_tables <<- c(previous, name)
+    result <- compute(data, name = name)
+    drop_cached_tables(previous)
+    cached_tables <<- name
+    result
+  }
+
+  if (!prematerialize) {
+    prematerialize_fn <- NULL
+  } else if (!single_cell) {
+    annotations_path <- tempfile("immundata-import-annotations-", fileext = ".parquet")
+    on.exit(unlink(annotations_path), add = TRUE)
+    prematerialize_fn <- function(data) {
+      compute_parquet(data, annotations_path, options = list(compression = "zstd", compression_level = 1L))
+    }
+  }
+
   if (verbose) {
     cli::cli_h3("Aggregating the data to receptors")
   }
@@ -564,7 +626,9 @@ read_repertoires <- function(path,
       count_col = count_col,
       locus_col = locus_col,
       umi_col = umi_col,
-      verbose = verbose
+      verbose = verbose,
+      prematerialize = prematerialize_fn,
+      chain_ids_staged = chain_ids_staged
     )
   } else {
     annotation_data <- suppressMessages(agg_receptors(
@@ -574,7 +638,9 @@ read_repertoires <- function(path,
       count_col = count_col,
       locus_col = locus_col,
       umi_col = umi_col,
-      verbose = verbose
+      verbose = verbose,
+      prematerialize = prematerialize_fn,
+      chain_ids_staged = chain_ids_staged
     ))
   }
 

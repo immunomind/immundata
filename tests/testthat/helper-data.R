@@ -131,3 +131,37 @@ make_relaxed_pairing_test_data <- function() {
     )
   )
 }
+
+write_repertoire_ordering_fixture <- function(path, loci = "TRA", keys = 1000000L,
+                                              shuffle_rows = FALSE) {
+  con <- utils::getFromNamespace("get_default_duckdb_connection", "duckplyr")()
+  locus_sql <- glue::glue_sql(
+    switch(length(loci),
+      "{loci[[1L]]}",
+      "CASE WHEN chain = 0 THEN {loci[[1L]]} ELSE {loci[[2L]]} END",
+      "CASE WHEN chain = 0 THEN {loci[[1L]]} WHEN i % 2 = 0 THEN {loci[[2L]]} ELSE {loci[[3L]]} END"
+    ),
+    .con = con
+  )
+  row_order <- glue::glue_sql(
+    if (shuffle_rows) "ORDER BY hash(i, observation, chain)" else "",
+    .con = con
+  )
+
+  # Vary cell counts within each sample and give each expected receptor a key.
+  query <- glue::glue_sql("
+    COPY (
+      SELECT i::INTEGER AS receptor_key, 'P' || (i % 4)::VARCHAR AS patient,
+        'cell_' || i::VARCHAR || '_' || observation::VARCHAR AS cell_id,
+        {locus_sql} AS locus, locus || 'V1' AS v_call, locus || 'J1' AS j_call,
+        locus || '_' || i::VARCHAR AS junction_aa,
+        10 AS umi_count, (i % 3 + 1)::INTEGER AS expected_count
+      FROM range(1, {keys + 1L}) AS receptors(i)
+      CROSS JOIN range(3) AS observations(observation)
+      CROSS JOIN range({min(2L, length(loci))}) AS chains(chain)
+      WHERE observation < i % 3 + 1
+      {row_order}
+    ) TO {path} (FORMAT csv, DELIMITER '\t', HEADER true)
+  ", .con = con)
+  duckplyr::db_exec(query)
+}
