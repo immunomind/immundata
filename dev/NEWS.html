@@ -447,15 +447,15 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#immundata-021-tbd" class="md-nav__link">
+  <a href="#immundata-030-december-2026" class="md-nav__link">
     <span class="md-ellipsis">
       
-        immundata 0.2.1 (TBD)
+        immundata 0.3.0 (December 2026)
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="immundata 0.2.1 (TBD)">
+    <nav class="md-nav" aria-label="immundata 0.3.0 (December 2026)">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -1784,15 +1784,15 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#immundata-021-tbd" class="md-nav__link">
+  <a href="#immundata-030-december-2026" class="md-nav__link">
     <span class="md-ellipsis">
       
-        immundata 0.2.1 (TBD)
+        immundata 0.3.0 (December 2026)
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="immundata 0.2.1 (TBD)">
+    <nav class="md-nav" aria-label="immundata 0.3.0 (December 2026)">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -1966,13 +1966,14 @@
 
 <h1 id="releases">Releases<a class="headerlink" href="#releases" title="Permanent link">&para;</a></h1>
 <hr />
-<h2 id="immundata-021-tbd">immundata 0.2.1 (TBD)<a class="headerlink" href="#immundata-021-tbd" title="Permanent link">&para;</a></h2>
+<h2 id="immundata-030-december-2026">immundata 0.3.0 (December 2026)<a class="headerlink" href="#immundata-030-december-2026" title="Permanent link">&para;</a></h2>
+<p>This release focuses on bug fixes and immune repertoire reading optimisations.</p>
 <h3 id="new-features-and-improvements">New features and improvements<a class="headerlink" href="#new-features-and-improvements" title="Permanent link">&para;</a></h3>
 <ul>
 <li>
 <p>Optimized <code>read_repertoires()</code> by saving intermediate results to cache. In a
   52-million-receptor benchmark, imports ran 2.1 to 16.5 times as fast as on
-  <code>immundata</code> <code>0.1.0</code>.</p>
+  <code>immundata</code> <code>0.1.0</code> with RAM usage reduction in tens of gigabytes.</p>
 <p>All runs used DuckDB 1.5.5, duckplyr 1.2.2, eight threads, and a 32 GiB
 DuckDB memory limit. Everything was tested on DuckDB 2.0 as well.</p>
 <p>Each cell shows the baseline → optimized result. Peak RAM is process RSS.

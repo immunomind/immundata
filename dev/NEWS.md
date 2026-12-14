@@ -2,13 +2,15 @@
 
 ---
 
-## immundata 0.2.1 (TBD)
+## immundata 0.3.0 (December 2026)
+
+This release focuses on bug fixes and immune repertoire reading optimisations.
 
 ### New features and improvements
 
 * Optimized `read_repertoires()` by saving intermediate results to cache. In a
   52-million-receptor benchmark, imports ran 2.1 to 16.5 times as fast as on
-  `immundata` `0.1.0`.
+  `immundata` `0.1.0` with RAM usage reduction in tens of gigabytes.
 
   All runs used DuckDB 1.5.5, duckplyr 1.2.2, eight threads, and a 32 GiB
   DuckDB memory limit. Everything was tested on DuckDB 2.0 as well.
